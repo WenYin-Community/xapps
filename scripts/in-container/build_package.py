@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build a single deb/rpm/AppImage per project.
+"""Build a single deb/rpm per project.
 
-Runs inside a Debian 13 (deb, AppImage) or Rocky Linux 10 (rpm) container.
+Runs inside a Debian 13 (deb) or Rocky Linux 10 (rpm) container.
 The host wrapper (scripts/build.sh) prepares the container and mounts the
 repository at /repo. All downloads live in <repo>/downloads/src.
 
@@ -10,10 +10,8 @@ missing on the target baseline (python-xapp 3.x, xapp-symbolic-icons, and on
 el10 also the libxapp C library/typelib built from the upstream tag).
 """
 import argparse
-import fnmatch
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -38,14 +36,6 @@ PROJECTS = {
             "python3-psutil", "gtk3", "upower",
         ],
         "rpm_recommends": ["flatpak-libs"],
-        "apt_packages": [
-            "python3", "python3-gi", "python3-gi-cairo", "python3-cairo",
-            "python3-setproctitle", "gir1.2-gtk-3.0", "gir1.2-xapp-1.0",
-            "gir1.2-upowerglib-1.0", "gir1.2-flatpak-1.0", "gir1.2-graphene-1.0",
-            "gir1.2-pango-1.0", "gir1.2-gdkpixbuf-2.0",
-            "adwaita-icon-theme", "hicolor-icon-theme", "librsvg2-common",
-            "dconf-gsettings-backend",
-        ],
     },
     "velocitty": {
         "section": "x11",
@@ -62,13 +52,6 @@ PROJECTS = {
             "gtk4", "libadwaita", "vte291-gtk4", "graphene",
         ],
         "rpm_recommends": [],
-        "apt_packages": [
-            "python3", "python3-gi", "python3-setproctitle",
-            "gir1.2-gtk-4.0", "gir1.2-adw-1", "gir1.2-vte-3.91",
-            "gir1.2-graphene-1.0", "gir1.2-pango-1.0", "gir1.2-gdkpixbuf-2.0",
-            "adwaita-icon-theme", "hicolor-icon-theme", "librsvg2-common",
-            "dconf-gsettings-backend",
-        ],
     },
     "unfold": {
         "section": "utils",
@@ -85,13 +68,6 @@ PROJECTS = {
             "gtk3", "7zip",
         ],
         "rpm_recommends": [],
-        "apt_packages": [
-            "python3", "python3-gi", "python3-setproctitle",
-            "gir1.2-gtk-3.0", "gir1.2-xapp-1.0", "7zip",
-            "gir1.2-graphene-1.0", "gir1.2-pango-1.0", "gir1.2-gdkpixbuf-2.0",
-            "adwaita-icon-theme", "hicolor-icon-theme", "librsvg2-common",
-            "dconf-gsettings-backend",
-        ],
     },
 }
 
@@ -197,77 +173,10 @@ def copy_preserving(src: Path, dst: Path):
         shutil.copy2(src, dst)
 
 
-def copy_tree_contents(src: Path, dst: Path):
-    for root, dirs, files in os.walk(src):
-        for name in dirs + files:
-            s = Path(root) / name
-            if Path(root) == src and name in dirs:
-                continue  # handled below recursively via copytree
-            copy_preserving(s, dst / s.relative_to(src))
-
-
 def find_app_site(stage: Path, project: str) -> Path:
     for cand in stage.rglob(f"{project}/__init__.py"):
         return cand.parent.parent
     raise FileNotFoundError(f"app module dir for {project} not found under stage")
-
-
-def overlay_python_xapp(work: Path, src_dir: Path, site_parent: Path, minimal: bool):
-    tar = find_tar(src_dir, TAR_CANDIDATES["python-xapp"])
-    dest = work / "python-xapp-src"
-    if dest.exists():
-        shutil.rmtree(dest)
-    extract_tar(tar, dest)
-    xapp_src = dest / "xapp"
-    xapp_dst = site_parent / "xapp"
-    xapp_dst.mkdir(parents=True, exist_ok=True)
-    if minimal:
-        for sub in ("util", "threading"):
-            copy_preserving(xapp_src / sub, xapp_dst / sub)
-    else:
-        copy_preserving(xapp_src, xapp_dst)
-        (xapp_dst / "__init__.py").exists() or log("warning: xapp/__init__.py missing")
-
-
-def overlay_xsi(work: Path, src_dir: Path, stage: Path):
-    tar = find_tar(src_dir, TAR_CANDIDATES["xapp-symbolic-icons"])
-    dest = work / "xsi-src"
-    if dest.exists():
-        shutil.rmtree(dest)
-    extract_tar(tar, dest)
-    meson_install(dest, stage, [])
-
-
-def build_xapp_lib(work: Path, src_dir: Path, stage: Path):
-    tar = find_tar(src_dir, TAR_CANDIDATES["xapp"])
-    src = work / "xapp-src"
-    if src.exists():
-        shutil.rmtree(src)
-    extract_tar(tar, src)
-    stage2 = work / "xapp-stage"
-    if stage2.exists():
-        shutil.rmtree(stage2)
-    meson_install(src, stage2, [
-        "--libdir=/usr/lib64", "-Dapp-lib-only=true", "-Dvapi=false",
-        "-Dgtk-layer-shell=disabled", "-Dintrospection=true",
-    ])
-    keep = [
-        "usr/lib64/libxapp.so", "usr/lib64/libxapp.so.1",
-    ]
-    # versioned actual file libxapp.so.<ver>
-    for p in sorted((stage2 / "usr/lib64").glob("libxapp.so*")):
-        keep.append(str(p.relative_to(stage2)))
-    keep += [
-        "usr/lib64/girepository-1.0/XApp-1.0.typelib",
-        "usr/share/glib-2.0/schemas/org.x.apps.gschema.xml",
-    ]
-    for p in stage2.rglob("gi/overrides/XApp.py"):
-        keep.append(str(p.relative_to(stage2)))
-    for rel in sorted(set(keep)):
-        s = stage2 / rel
-        if s.exists() or s.is_symlink():
-            copy_preserving(s, stage / rel)
-            log(f"bundled xapp: {rel}")
 
 
 def relocate_rpm_python_module(stage: Path, project: str):
@@ -590,321 +499,10 @@ cp -a %{{stage_dir}}/. %{{buildroot}}/
     return out
 
 
-def cached_closure_packages(roots):
-    try:
-        out = capture([
-            "apt-cache", "depends", "--recurse", "--no-recommends", "--no-suggests",
-            "--no-conflicts", "--no-breaks", "--no-replaces", "--no-enhances", *roots,
-        ])
-    except subprocess.CalledProcessError:
-        return list(roots)
-    pkgs = set(roots)
-    for line in out.splitlines():
-        line = line.strip()
-        if not line or line.startswith(("|", "<", "[")):
-            continue
-        for kind in ("Depends:", "PreDepends:"):
-            if line.startswith(kind):
-                name = line[len(kind):].strip().split()[0]
-                if not name.startswith("<"):
-                    pkgs.add(name)
-        if ":" not in line and " " not in line:
-            pkgs.add(line.split()[0])
-    valid = []
-    for p in sorted(pkgs):
-        r = subprocess.run(["dpkg", "-s", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if r.returncode == 0:
-            valid.append(p)
-    return valid or list(roots)
-
-
-SKIP_PREFIXES = (
-    "/usr/share/doc/", "/usr/share/man/", "/usr/share/lintian/",
-    "/usr/include/", "/usr/share/gtk-doc/", "/usr/share/gir-1.0/",
-    "/etc/", "/var/",
-)
-
-
-def copy_dpdpkg_files(pkg, appdir: Path):
-    out = capture(["dpkg", "-L", pkg])
-    for line in out.splitlines():
-        line = line.strip()
-        if not line.startswith("/"):
-            continue
-        if line.startswith(SKIP_PREFIXES) or line.endswith(".a"):
-            continue
-        if any(fnmatch.fnmatch(Path(line).name, pat) for pat in GLIBC_PRUNE):
-            continue
-        if "/pkgconfig/" in line or "/share/doc/" in line:
-            continue
-        src = Path(line)
-        dst = appdir / line.lstrip("/")
-        try:
-            if src.is_symlink():
-                copy_preserving(src, dst)
-            elif src.is_dir():
-                dst.mkdir(parents=True, exist_ok=True)
-            elif src.is_file():
-                copy_preserving(src, dst)
-        except FileNotFoundError:
-            continue
-
-
-GRAPHICS_PRUNE = [
-    "libGL*", "libEGL*", "libgbm*", "libdrm*", "libglapi*", "libglvnd*",
-    "libGLES*", "libOpenGL*", "libwayland-egl*", "libxcb-dri*", "libxcb-glx*",
-    "libxcb-present*", "libLLVM*", "libgallium*", "libz3*", "libmesa*",
-    "libvulkan_*", "libVkLayer*",
-]
-
-# Host libc/loader files must never be bundled: mixing the build distro's
-# glibc with the host's ld-linux crashes on other distros (e.g. Fedora 45).
-GLIBC_PRUNE = [
-    "libc.so*", "libc-*.so", "ld-linux*.so*", "ld-*.so*", "libm.so*", "libmvec.so*",
-    "libdl.so*", "libpthread.so*", "librt.so*", "libresolv.so*", "libnsl.so*",
-    "libutil.so*", "libanl.so*", "libBrokenLocale.so*", "libthread_db.so*",
-    "libnss_*.so*",
-]
-
-# Directories that must never be bundled (host services / driver stacks).
-PRUNE_DIRS = [
-    "usr/sbin", "usr/lib/dbus-1.0",
-    "usr/lib/x86_64-linux-gnu/systemd", "usr/lib/x86_64-linux-gnu/dri",
-    "usr/lib/x86_64-linux-gnu/vulkan", "usr/lib/x86_64-linux-gnu/gio/modules/systemd",
-]
-
-
-def prune_appdir(appdir: Path, python_bin: str, keep_bins=()):
-    for junk in ("bin", "boot", "dev", "etc", "home", "var", "root", "tmp",
-                 "mnt", "media", "srv", "opt", "lib", "lib64", "sbin"):
-        target = appdir / junk
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target, ignore_errors=True)
-        elif target.is_symlink() or target.exists():
-            target.unlink(missing_ok=True)
-    bindir = appdir / "usr/bin"
-    keep = {"python3", python_bin, "7z", *keep_bins}
-    if bindir.is_dir():
-        for p in list(bindir.iterdir()):
-            if p.name not in keep:
-                p.unlink() if (p.is_file() or p.is_symlink()) else shutil.rmtree(p)
-    for rel in PRUNE_DIRS:
-        target = appdir / rel
-        if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-    for libroot in (appdir / "usr/lib").glob("*"):
-        if not libroot.is_dir():
-            continue
-        for p in list(libroot.rglob("*")):
-            if any(fnmatch.fnmatch(p.name, pat) for pat in GLIBC_PRUNE + GRAPHICS_PRUNE):
-                if p.is_dir() and not p.is_symlink():
-                    shutil.rmtree(p, ignore_errors=True)
-                elif p.exists() or p.is_symlink():
-                    p.unlink(missing_ok=True)
-    # drop dangling relative symlinks left behind by pruning, clear
-    # setuid/setgid bits (AppImages are mounted nosuid), ensure a+rX
-    for root, dirs, files in os.walk(appdir):
-        for name in dirs + files:
-            p = Path(root) / name
-            try:
-                mode = p.lstat().st_mode
-            except OSError:
-                continue
-            if p.is_symlink():
-                target = os.readlink(p)
-                if not os.path.isabs(target) and not (p.parent / target).exists():
-                    p.unlink(missing_ok=True)
-                continue
-            try:
-                p.chmod((mode & ~0o6000) | (0o555 if p.is_dir() else 0o444) | (mode & 0o111))
-            except OSError:
-                pass
-    for cache in appdir.rglob("__pycache__"):
-        shutil.rmtree(cache, ignore_errors=True)
-    for p in appdir.rglob("*.pyc"):
-        p.unlink(missing_ok=True)
-
-
-def fix_pixbuf_cache(appdir: Path):
-    loader_dirs = list(appdir.glob("usr/lib/*/gdk-pixbuf-2.0/*/loaders"))
-    if not loader_dirs:
-        return None
-    loaders = loader_dirs[0]
-    modules = sorted(str(p) for p in loaders.glob("*.so"))
-    if not modules:
-        return None
-    tool = None
-    for cand in ("gdk-pixbuf-query-loaders", "gdk-pixbuf-query-loaders-64"):
-        tool = shutil.which(cand)
-        if tool:
-            break
-    if not tool:
-        found = list(appdir.glob("usr/lib/*/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders*"))
-        tool = str(found[0]) if found else None
-    if not tool:
-        log("warning: gdk-pixbuf-query-loaders not found; AppImage image loaders may not work")
-        return None
-    out = capture([tool, *modules])
-    prefix = str(appdir) + "/"
-    lines = []
-    for line in out.splitlines():
-        if line.startswith('"') and prefix in line:
-            # Runtime mount path differs from the build path; AppRun expands
-            # @APPDIR@ to the actual location before pointing gdk-pixbuf at it.
-            line = line.replace(prefix, "@APPDIR@/")
-        lines.append(line)
-    (loaders.parent / "loaders.cache").write_text("\n".join(lines) + "\n")
-    return loaders
-
-
-def appimage_env(root: Path, python_bin: str):
-    triplets = list((root / "usr/lib").glob("*-linux-gnu")) if (root / "usr/lib").exists() else []
-    libdir = triplets[0] if triplets else root / "usr/lib"
-    env = {
-        "PYTHONHOME": str(root / "usr"),
-        "PYTHONPATH": str(root / "usr/lib/python3/dist-packages"),
-        "LD_LIBRARY_PATH": str(libdir),
-        "GI_TYPELIB_PATH": str(libdir / "girepository-1.0"),
-        "GSETTINGS_SCHEMA_DIR": str(root / "usr/share/glib-2.0/schemas"),
-        "XDG_DATA_DIRS": str(root / "usr/share"),
-    }
-    pix = list(libdir.glob("gdk-pixbuf-2.0/*/loaders"))
-    if pix:
-        env["GDK_PIXBUF_MODULEDIR"] = str(pix[0])
-        env["GDK_PIXBUF_MODULE_FILE"] = str(pix[0].parent / "loaders.cache")
-    gio = libdir / "gio/modules"
-    if gio.is_dir():
-        env["GIO_MODULE_DIR"] = str(gio)
-    return env
-
-
-def assemble_appimage(project, meta, version, stage, work, outdir, repo: Path):
-    appdir = work / "AppDir"
-    if appdir.exists():
-        shutil.rmtree(appdir)
-    appdir.mkdir(parents=True)
-    python_bin = f"python{sys.version_info.major}.{sys.version_info.minor}"
-
-    for pkg in cached_closure_packages(meta["apt_packages"]):
-        log(f"appimage: copying package {pkg}")
-        copy_dpdpkg_files(pkg, appdir)
-
-    # overlay application install (usr/ tree)
-    copy_preserving(stage / "usr", appdir / "usr")
-
-    # xapp schema (system libxapp1 may not ship it in every distro)
-    xapp_tar = find_tar(repo / "downloads/src", TAR_CANDIDATES["xapp"])
-    xsrc = work / "xapp-schema-src"
-    if xsrc.exists():
-        shutil.rmtree(xsrc)
-    extract_tar(xapp_tar, xsrc)
-    schema_src = xsrc / "schemas/org.x.apps.gschema.xml"
-    if schema_src.is_file():
-        copy_preserving(schema_src, appdir / "usr/share/glib-2.0/schemas/org.x.apps.gschema.xml")
-    schemas = appdir / "usr/share/glib-2.0/schemas"
-    if schemas.is_dir() and (schemas.glob("*.gschema.xml")):
-        run(["glib-compile-schemas", str(schemas)])
-
-    fix_pixbuf_cache(appdir)
-    prune_appdir(appdir, python_bin, keep_bins=(project,))
-    launcher = appdir / f"usr/bin/{project}"
-    if not launcher.is_file():
-        raise RuntimeError(f"AppDir launcher missing after prune: {launcher}")
-    leftover_glibc = [str(p) for p in appdir.rglob("*") if p.is_file() and any(fnmatch.fnmatch(p.name, pat) for pat in GLIBC_PRUNE)]
-    if leftover_glibc:
-        raise RuntimeError(f"AppDir contains bundled glibc files: {leftover_glibc[:5]}")
-
-    # desktop entry + icon at AppDir root
-    desktop_src = appdir / f"usr/share/applications/{meta['desktop_id']}.desktop"
-    if not desktop_src.is_file():
-        raise FileNotFoundError(f"desktop file not found: {desktop_src}")
-    copy_preserving(desktop_src, appdir / f"{meta['desktop_id']}.desktop")
-    icon_src = appdir / f"usr/share/icons/hicolor/scalable/apps/{project}.svg"
-    if icon_src.is_file():
-        copy_preserving(icon_src, appdir / f"{project}.svg")
-        png_dst = appdir / f"{project}.png"
-        code = (
-            "import gi\n"
-            "gi.require_version('GdkPixbuf', '2.0')\n"
-            "from gi.repository import GdkPixbuf\n"
-            f"pb = GdkPixbuf.Pixbuf.new_from_file_at_scale({str(icon_src)!r}, 256, 256, True)\n"
-            f"pb.savev({str(png_dst)!r}, 'png', [], [])\n"
-        )
-        try:
-            subprocess.run([sys.executable, "-c", code], check=True)
-            link = appdir / ".DirIcon"
-            if link.exists() or link.is_symlink():
-                link.unlink()
-            link.symlink_to(f"{project}.png")
-        except Exception as exc:
-            log(f"warning: PNG icon generation failed: {exc}")
-
-    apprun = f"""#!/bin/sh
-HERE="$(cd "$(dirname "$0")" && pwd)"
-export PYTHONHOME="$HERE/usr"
-export PYTHONPATH="$HERE/usr/lib/python3/dist-packages${{PYTHONPATH:+:$PYTHONPATH}}"
-LIBDIR="$(echo $HERE/usr/lib/*-linux-gnu)"
-export LD_LIBRARY_PATH="$LIBDIR${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"
-export GI_TYPELIB_PATH="$LIBDIR/girepository-1.0"
-export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
-export XDG_DATA_DIRS="$HERE/usr/share${{XDG_DATA_DIRS:+:$XDG_DATA_DIRS}}"
-PIXDIR="$(echo $LIBDIR/gdk-pixbuf-2.0/*/loaders)"
-if [ -d "$PIXDIR" ]; then
-  export GDK_PIXBUF_MODULEDIR="$PIXDIR"
-  CACHE="$(dirname "$PIXDIR")/loaders.cache"
-  if [ -f "$CACHE" ]; then
-    CACHE_OUT="${{TMPDIR:-/tmp}}/xapps-{project}-${{USER:-user}}-loaders.cache"
-    sed "s|@APPDIR@|$HERE|g" "$CACHE" > "$CACHE_OUT" 2>/dev/null || true
-    [ -s "$CACHE_OUT" ] && export GDK_PIXBUF_MODULE_FILE="$CACHE_OUT" || export GDK_PIXBUF_MODULE_FILE="$CACHE"
-  fi
-fi
-if [ -d "$LIBDIR/gio/modules" ]; then
-  export GIO_MODULE_DIR="$LIBDIR/gio/modules"
-fi
-export PATH="$HERE/usr/bin:$PATH"
-exec "$HERE/usr/bin/{python_bin}" "$HERE/usr/bin/{project}" "$@"
-"""
-    (appdir / "AppRun").write_text(apprun)
-    (appdir / "AppRun").chmod(0o755)
-
-    machine = platform.machine()
-    tool_arch = {"x86_64": "x86_64", "aarch64": "aarch64"}.get(machine, machine)
-    tool = find_tar(repo / "downloads/tools", [f"appimagetool-{tool_arch}.AppImage"])
-    outdir.mkdir(parents=True, exist_ok=True)
-    deb_arch = capture(["dpkg", "--print-architecture"]).strip() if shutil.which("dpkg") else machine
-    out = outdir / f"{project}-{version}-{deb_arch}.AppImage"
-    env = dict(os.environ)
-    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-    env["ARCH"] = tool_arch
-    log(f"appimagetool -> {out}")
-    subprocess.run([str(tool), "--no-appstream", str(appdir), str(out)], env=env, check=True)
-    out.chmod(0o755)
-
-    # smoke test: extract and import the app with the bundled interpreter
-    smoke_dir = work / "appimage-smoke"
-    if smoke_dir.exists():
-        shutil.rmtree(smoke_dir)
-    smoke_dir.mkdir(parents=True)
-    subprocess.run([str(out), "--appimage-extract"], cwd=smoke_dir, check=True,
-                   env={**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1"})
-    root = smoke_dir / "squashfs-root"
-    env2 = dict(os.environ)
-    env2.update(appimage_env(root, python_bin))
-    env2["PYTHONPATH"] = env2["PYTHONPATH"] + ":" + str(root / "usr/lib/python3/dist-packages")
-    env2.pop("DISPLAY", None)
-    code = f"import {project}.application; print('appimage-import-ok {project}')"
-    res = subprocess.run([str(root / f"usr/bin/{python_bin}"), "-c", code],
-                         env=env2, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    log(res.stdout.strip())
-    if res.returncode != 0:
-        raise RuntimeError(f"AppImage smoke import failed rc={res.returncode}")
-    return out
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--project", required=True, choices=sorted(PROJECTS))
-    ap.add_argument("--format", required=True, choices=["deb", "rpm", "appimage"])
+    ap.add_argument("--format", required=True, choices=["deb", "rpm"])
     ap.add_argument("--repo", default="/repo")
     ap.add_argument("--work", default="")
     args = ap.parse_args()
@@ -934,23 +532,14 @@ def main():
     if launcher.is_file():
         launcher.chmod(0o755)
 
-    if args.format == "appimage":
-        site_parent = find_app_site(stage, args.project)
-        overlay_python_xapp(work, src_dir, site_parent, minimal=False)
-        overlay_xsi(work, src_dir, stage)
-    else:
-        install_private_payload(work, src_dir, stage, args.project, args.format)
-
-    if args.format in ("deb", "rpm"):
-        smoke_import(args.project, stage, args.format)
-        clean_pycache(stage)
+    install_private_payload(work, src_dir, stage, args.project, args.format)
+    smoke_import(args.project, stage, args.format)
+    clean_pycache(stage)
 
     if args.format == "deb":
         out = assemble_deb(args.project, meta, version, stage, outdir)
-    elif args.format == "rpm":
-        out = assemble_rpm(args.project, meta, version, stage, work, outdir)
     else:
-        out = assemble_appimage(args.project, meta, version, stage, work, outdir, repo)
+        out = assemble_rpm(args.project, meta, version, stage, work, outdir)
     print(f"ARTIFACT {out}")
     log(f"built {out} ({out.stat().st_size} bytes)")
 

@@ -7,7 +7,6 @@ build/
 cache/
 *.deb
 *.rpm
-*.AppImage
 *.tar.gz
 *.tar.xz
 *.xz

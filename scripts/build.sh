@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Host wrapper: build one package in a container.
-# Usage: scripts/build.sh <superlight|velocitty|unfold> <deb|rpm|appimage> [amd64|arm64]
+# Usage: scripts/build.sh <superlight|velocitty|unfold> <deb|rpm> [amd64|arm64]
 # Env: CONTAINER_ENGINE (podman|docker, auto-detected),
 #      CONTAINER_NETWORK (default host; needed for the local proxy setup)
 set -euo pipefail
 
-PROJECT="${1:?usage: build.sh <project> <deb|rpm|appimage> [arch]}"
-FORMAT="${2:?usage: build.sh <project> <deb|rpm|appimage> [arch]}"
+PROJECT="${1:?usage: build.sh <project> <deb|rpm> [arch]}"
+FORMAT="${2:?usage: build.sh <project> <deb|rpm> [arch]}"
 ARCH="${3:-$(uname -m)}"
 case "${ARCH}" in
     x86_64) ARCH=amd64 ;;
@@ -18,7 +18,7 @@ case "${PROJECT}" in
     *) echo "ERROR: unknown project '${PROJECT}'" >&2; exit 1 ;;
 esac
 case "${FORMAT}" in
-    deb|appimage) IMAGE="docker.io/library/debian:13-slim" ;;
+    deb) IMAGE="docker.io/library/debian:13-slim" ;;
     rpm) IMAGE="docker.io/rockylinux/rockylinux:10" ;;
     *) echo "ERROR: unknown format '${FORMAT}'" >&2; exit 1 ;;
 esac
@@ -41,7 +41,7 @@ if [ -z "${ENGINE}" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# Make sure sources (and the appimagetool for AppImage builds) are present.
+# Make sure sources are present.
 # Skip the network fetch when the tarballs are already downloaded locally.
 SRC_DIR="${ROOT}/downloads/src"
 need_fetch=0
@@ -50,14 +50,8 @@ for f in "${SRC_DIR}/"${PROJECT}.tar.gz; do [ -f "$f" ] || need_fetch=1; done
 ls "${SRC_DIR}"/xapp.tar.gz "${SRC_DIR}"/xlib.tar.gz >/dev/null 2>&1 || need_fetch=1
 ls "${SRC_DIR}"/python-xapp.tar.gz "${SRC_DIR}"/pxapp3.tar.gz >/dev/null 2>&1 || need_fetch=1
 ls "${SRC_DIR}"/xapp-symbolic-icons.tar.gz "${SRC_DIR}"/xsi.tar.gz >/dev/null 2>&1 || need_fetch=1
-if [ "${FORMAT}" = "appimage" ]; then
-    case "${ARCH}" in
-        amd64) [ -f "${ROOT}/downloads/tools/appimagetool-x86_64.AppImage" ] || need_fetch=1 ;;
-        arm64) [ -f "${ROOT}/downloads/tools/appimagetool-aarch64.AppImage" ] || need_fetch=1 ;;
-    esac
-fi
 if [ "${need_fetch}" = "1" ]; then
-    APPIMAGE_ARCH="${ARCH}" "${ROOT}/scripts/fetch.sh"
+    "${ROOT}/scripts/fetch.sh"
 fi
 
 NETWORK_ARGS=()

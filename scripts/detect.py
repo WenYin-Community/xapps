@@ -99,7 +99,7 @@ def main():
         version = f"{it['upstream']}.{it['date']}"
         entry = {**it, "version": version, "tag": f"{it['project']}-v{version}"}
         releases.append(entry)
-        for fmt in ("deb", "rpm", "appimage"):
+        for fmt in ("deb", "rpm"):
             for arch in ("amd64", "arm64"):
                 include.append({**entry, "format": fmt, "arch": arch})
 

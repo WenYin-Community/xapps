@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Download latest upstream release tarballs (by semver tag) into downloads/src/.
-# Re-runs are no-ops unless FORCE=1. appimagetool is fetched per-arch on demand.
+# Re-runs are no-ops unless FORCE=1.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DIR="${ROOT}/downloads/src"
-TOOL_DIR="${ROOT}/downloads/tools"
-mkdir -p "${SRC_DIR}" "${TOOL_DIR}"
+mkdir -p "${SRC_DIR}"
 : > "${SRC_DIR}/versions.txt.tmp"
 
 latest_tag() {
@@ -46,34 +45,6 @@ fetch_tar xapp-project/unfold unfold.tar.gz "${TAG_UNFOLD:-}"
 fetch_tar linuxmint/xapp xapp.tar.gz
 fetch_tar linuxmint/python-xapp python-xapp.tar.gz
 fetch_tar xapp-project/xapp-symbolic-icons xapp-symbolic-icons.tar.gz
-
-fetch_appimagetool() {
-    local arch="$1" dest url
-    case "${arch}" in
-        amd64) dest="${TOOL_DIR}/appimagetool-x86_64.AppImage" ;;
-        arm64) dest="${TOOL_DIR}/appimagetool-aarch64.AppImage" ;;
-        *) echo "ERROR: unknown arch ${arch}" >&2; exit 1 ;;
-    esac
-    url="https://github.com/AppImage/appimagetool/releases/download/continuous/$(basename "${dest}")"
-    if [ -f "${dest}" ] && [ "${FORCE:-0}" != "1" ]; then
-        echo "have $(basename "${dest}")"
-        return 0
-    fi
-    echo "fetch $(basename "${dest}")"
-    curl -fsSL --retry 3 -o "${dest}.tmp" "${url}"
-    chmod +x "${dest}.tmp"
-    mv "${dest}.tmp" "${dest}"
-}
-
-# Default: fetch the tool for the host arch; CI passes amd64/arm64 explicitly.
-host_arch="$(uname -m)"
-case "${host_arch}" in
-    x86_64) host_arch=amd64 ;;
-    aarch64) host_arch=arm64 ;;
-esac
-mv "${SRC_DIR}/versions.txt.tmp" "${SRC_DIR}/versions.txt"
-
-fetch_appimagetool "${APPIMAGE_ARCH:-${host_arch}}"
 
 echo "done: ${SRC_DIR}"
 ls -lh "${SRC_DIR}"

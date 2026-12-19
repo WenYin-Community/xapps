@@ -66,7 +66,6 @@ jobs:
 
       - name: Fetch upstream sources
         env:
-          APPIMAGE_ARCH: ${{ matrix.arch }}
           TAG_SUPERLIGHT: ${{ matrix.project == 'superlight' && matrix.upstream || '' }}
           TAG_VELOCITTY: ${{ matrix.project == 'velocitty' && matrix.upstream || '' }}
           TAG_UNFOLD: ${{ matrix.project == 'unfold' && matrix.upstream || '' }}
@@ -136,7 +135,7 @@ jobs:
             echo
             echo "| Format | Architecture | File | Size |"
             echo "| --- | --- | --- | --- |"
-            for spec in "deb amd64" "deb arm64" "rpm amd64" "rpm arm64" "AppImage amd64" "AppImage arm64"; do
+            for spec in "deb amd64" "deb arm64" "rpm amd64" "rpm arm64"; do
               set -- $spec
               fmt="$1"; arch="$2"
               case "$fmt" in
@@ -144,7 +143,6 @@ jobs:
                 rpm)
                   if [ "$arch" = "amd64" ]; then pat="${PROJECT}-*.el10.x86_64.rpm"; else pat="${PROJECT}-*.el10.aarch64.rpm"; fi
                   ;;
-                AppImage) pat="${PROJECT}-*-${arch}.AppImage" ;;
               esac
               for f in $pat; do
                 [ -e "$f" ] || continue
@@ -154,7 +152,7 @@ jobs:
               done
             done
             echo
-            echo "Baselines: deb = Debian 13+, rpm = el10 / Fedora (python3), AppImage = Debian 13 (glibc 2.41)."
+            echo "Baselines: deb = Debian 13+, rpm = el10 / Fedora (python3)."
           } > ../release-notes.md
           cat ../release-notes.md
 

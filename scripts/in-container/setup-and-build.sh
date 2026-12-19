@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Executed inside the build container: install dependencies, then build.
-# Env inputs: PROJECT, FORMAT (deb|rpm|appimage)
+# Env inputs: PROJECT, FORMAT (deb|rpm)
 set -euo pipefail
 
 PROJECT="${PROJECT:?PROJECT is required}"

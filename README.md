@@ -3,15 +3,14 @@
 为 [superlight](https://github.com/xapp-project/superlight)（系统监视器）、
 [velocitty](https://github.com/xapp-project/velocitty)（终端）和
 [unfold](https://github.com/xapp-project/unfold)（归档管理器）构建单文件包：
-每个项目只生成一个 deb / 一个 rpm / 一个 AppImage，不拆分包。
+每个项目只生成一个 deb / 一个 rpm，不拆分包。
 
 ## 构建目标
 
 | 格式 | 基线 | 依赖来源 |
 |---|---|---|
 | `.deb` | Debian 13+ | 系统包（`gir1.2-*`、`python3-*` 等） |
-| `.rpm` | el10（Rocky 10 验证） | BaseOS / AppStream / CRB / EPEL 10 |
-| `.AppImage` | Debian 13 构建，glibc 2.41 | 运行时全部打包进 AppDir |
+| `.rpm` | el10（Rocky 10 验证），亦可装于 Fedora | BaseOS / AppStream / CRB / EPEL 10 |
 
 ## 为什么包内集成了部分依赖
 
@@ -38,25 +37,21 @@
 # 2) 在容器内构建（自动选择 podman 或 docker；只需要构建单个组合时用这个）
 ./scripts/build.sh superlight deb amd64
 ./scripts/build.sh superlight rpm amd64
-./scripts/build.sh superlight appimage amd64
 
 # 3) 产物位于 out/
 ls out/
 ```
 
-参数：`scripts/build.sh <superlight|velocitty|unfold> <deb|rpm|appimage> [amd64|arm64]`
+参数：`scripts/build.sh <superlight|velocitty|unfold> <deb|rpm> [amd64|arm64]`
 
 细节：
 
-- 版本号统一为 `<上游版本>.<打包日期>`（如 `1.0.11.20261219`）；标签使用 `v<打包日期>`（如 `v20261219`），CI 从标签读取日期；
+- 版本号统一为 `<上游版本>.<打包日期>`（如 `1.0.11.20261219`）；标签使用 `<项目>-v<上游版本>.<打包日期>`（如 `superlight-v1.0.11.20261219`）；
 - deb 在 `debian:13-slim` 容器中用 `dpkg-deb` 组装为单包；
 - rpm 在 `rockylinux:10`（启用 CRB、EPEL 10）容器中上游依赖从 tag 源码构建、
   Meson 安装到暂存区，再由 rpmbuild 打包；构建时把纯 Python 应用模块从
   `site-packages` 移至 `/usr/share/<项目>/python/`，避免 rpm 自动生成
   `Requires: python(abi) = 3.xx` 的 Python 小版本固定依赖（因此可在 Fedora 等更高 Python 版本安装）；
-- AppImage 在 `debian:13-slim` 容器中组装 AppDir：apt 下载运行时依赖闭包、
-  应用本体与图标覆盖其上，设置 Python/GI/GSettings/pixbuf 环境后由
-  `appimagetool` 打包，并在解压后实际导入应用模块做冒烟验证；
 - 本机只验证过 amd64；arm64 由 GitHub Actions 在原生 arm64 runner 上构建。
 
 ## GitHub Actions
@@ -65,9 +60,9 @@ ls out/
 
 - **每日 04:00（Asia/Shanghai，cron `0 20 * * *` UTC）** 自动运行 `scripts/detect.py`，
   检查三个上游仓库的最新 semver tag；若某项目该版本尚无独立 Release，则为该项目
-  构建 3 格式 × 2 架构（6 个产物）；无新版本则跳过；
+  构建 2 格式 × 2 架构（4 个产物）；无新版本则跳过；
 - 每个项目各自创建独立 Release，标签为 `<项目>-v<上游版本>.<打包日期>`
-  （如 `superlight-v1.0.11.20261219`），正文列出该软件 6 个产物的格式/架构/下载链接；
+  （如 `superlight-v1.0.11.20261219`），正文列出该软件 4 个产物的格式/架构/下载链接；
 - 支持手动触发 `workflow_dispatch`（可选项目 `all/superlight/velocitty/unfold` 与是否强制重建），
   以及推送 `superlight-v*`、`velocitty-v*`、`unfold-v*` 标签立即构建该软件。
 
@@ -75,8 +70,7 @@ ls out/
 
 - deb：在 Debian 13 容器中依次安装三个包成功（`dpkg -l` 均为 `ii`）， 且通过
   包装脚本环境导入三个应用模块成功，启动脚本在无显示环境下能到达 Gtk 初始化；
-- rpm：在 Rocky 10 容器中三包共存安装成功，导入与启动脚本验证通过；
-- AppImage：构建后解压并实际导入应用成功。
+- rpm：在 Rocky 10 容器中三包共存安装成功，导入与启动脚本验证通过。
 
 ## 目录结构
 
@@ -86,20 +80,18 @@ scripts/
   build.sh                    # 宿主机入口：按项目/格式/架构拉起构建容器
   in-container/
     setup-and-build.sh        # 容器内安装构建与运行依赖
-    build_package.py          # 核心：Meson 安装、依赖集成、deb/rpm/AppImage 组装、冒烟验证
-downloads/                    # 下载的源码与工具（.gitignore，不入库）
+    build_package.py          # 核心：Meson 安装、依赖集成、deb/rpm 组装、冒烟验证
+downloads/                    # 下载的源码（.gitignore，不入库）
 out/                          # 构建产物（.gitignore，不入库）
 superlight/ velocitty/ unfold/  # 预留的每项目目录
-.github/workflows/build.yml   # CI 矩阵构建（18 组合）
+.github/workflows/build.yml   # CI 矩阵构建（12 组合）
 ```
 
 ## 注意
 
-- AppImage 基线 glibc 为 Debian 13 的 2.41，请在不低于该版本的系统上运行；
-  deb/rpm 请按上表基线使用；
-- unfold 需要外部命令 `7z`：deb 依赖 `7zip`，rpm 依赖 EPEL 的 `7zip`，
-  AppImage 内已打包；
+- deb/rpm 请按上表基线使用；
+- unfold 需要外部命令 `7z`：deb 依赖 `7zip`，rpm 依赖 EPEL 的 `7zip`；
 - 安装多个单包时，包内私有的 xapp 依赖互不冲突，可正常共存；
 - 依赖声明已按源码实际导入补齐：velocitty 增加 `gir1.2-graphene-1.0` / `graphene`，
-  superlight 增加 `flatpak` 推荐项；three 项目的 `gir1.2-pango-1.0`、`Graphene`、
+  superlight 增加 `flatpak` 推荐项；三个项目的 `gir1.2-pango-1.0`、`Graphene`、
   `PangoCairo` typelib 可由已声明的 `gir1.2-gtk-*` / `gtk*` 传递依赖带入。
