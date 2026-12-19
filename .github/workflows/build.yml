@@ -70,15 +70,29 @@ jobs:
             echo "# xapps $TAG"
             echo
             echo "Single-package deb (Debian 13+), rpm (el10) and AppImage builds for superlight, velocitty and unfold, for amd64 and arm64."
-            echo
-            echo "## Downloads"
-            echo
-            echo "| File | Size |"
-            echo "|---|---|"
-            for f in $(ls | grep -v '^SHA256SUMS.txt$' | sort); do
-              size=$(du -h "$f" | cut -f1)
-              url="https://github.com/$REPO/releases/download/$TAG/$f"
-              echo "| [$f]($url) | $size |"
+            for p in superlight velocitty unfold; do
+              echo
+              echo "## $p"
+              echo
+              echo "| Format | Architecture | File | Size |"
+              echo "| --- | --- | --- | --- |"
+              for spec in "deb amd64" "deb arm64" "rpm amd64" "rpm arm64" "AppImage amd64" "AppImage arm64"; do
+                set -- $spec
+                fmt="$1"; arch="$2"
+                case "$fmt" in
+                  deb) pat="${p}_*_${arch}.deb" ;;
+                  rpm)
+                    if [ "$arch" = "amd64" ]; then pat="${p}-*.el10.x86_64.rpm"; else pat="${p}-*.el10.aarch64.rpm"; fi
+                    ;;
+                  AppImage) pat="${p}-*-${arch}.AppImage" ;;
+                esac
+                for f in $pat; do
+                  [ -e "$f" ] || continue
+                  size=$(du -h "$f" | cut -f1)
+                  url="https://github.com/$REPO/releases/download/$TAG/$f"
+                  echo "| $fmt | $arch | [$f]($url) | $size |"
+                done
+              done
             done
             echo
             echo "SHA256 checksums: [SHA256SUMS.txt](https://github.com/$REPO/releases/download/$TAG/SHA256SUMS.txt)"
