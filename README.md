@@ -61,9 +61,15 @@ ls out/
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在手动触发或推送 `v*` tag 时构建全部 18 个组合
-（3 项目 × 3 格式 × amd64/arm64），产物以 artifact 上传；推送 `vYYYYMMDD` tag 时
-自动创建 GitHub Release 并附上全部产物（按软件分组、带格式与架构列）。
+`.github/workflows/build.yml`：
+
+- **每日 04:00（Asia/Shanghai，cron `0 20 * * *` UTC）** 自动运行 `scripts/detect.py`，
+  检查三个上游仓库的最新 semver tag；若某项目该版本尚无独立 Release，则为该项目
+  构建 3 格式 × 2 架构（6 个产物）；无新版本则跳过；
+- 每个项目各自创建独立 Release，标签为 `<项目>-v<上游版本>.<打包日期>`
+  （如 `superlight-v1.0.11.20261219`），正文列出该软件 6 个产物的格式/架构/下载链接；
+- 支持手动触发 `workflow_dispatch`（可选项目 `all/superlight/velocitty/unfold` 与是否强制重建），
+  以及推送 `superlight-v*`、`velocitty-v*`、`unfold-v*` 标签立即构建该软件。
 
 ## 本地验证记录（amd64）
 

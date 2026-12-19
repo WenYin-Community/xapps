@@ -2,24 +2,64 @@ name: Build packages
 
 on:
   workflow_dispatch:
+    inputs:
+      project:
+        description: "Project to build"
+        type: choice
+        default: all
+        options: [all, superlight, velocitty, unfold]
+      force:
+        description: "Rebuild even if the upstream version was already released"
+        type: boolean
+        default: false
   push:
     tags:
-      - "v*"
+      - "superlight-v*"
+      - "velocitty-v*"
+      - "unfold-v*"
+  schedule:
+    # 20:00 UTC = 04:00 Asia/Shanghai, daily
+    - cron: "0 20 * * *"
 
 permissions:
   contents: read
 
+concurrency:
+  group: xapps-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  detect:
+    name: Detect upstream versions
+    runs-on: ubuntu-24.04
+    outputs:
+      has_work: ${{ steps.detect.outputs.has_work }}
+      include: ${{ steps.detect.outputs.include }}
+      releases: ${{ steps.detect.outputs.releases }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect new upstream tags
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PROJECT: ${{ inputs.project || 'all' }}
+          INPUT_FORCE: ${{ inputs.force || 'false' }}
+        run: python3 scripts/detect.py
+
   build:
     name: ${{ matrix.project }}-${{ matrix.format }}-${{ matrix.arch }}
+    if: needs.detect.outputs.has_work == 'true'
+    needs: detect
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        project: [superlight, velocitty, unfold]
-        format: [deb, rpm, appimage]
-        arch: [amd64, arm64]
+        include: ${{ fromJSON(needs.detect.outputs.include) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,22 +67,16 @@ jobs:
       - name: Fetch upstream sources
         env:
           APPIMAGE_ARCH: ${{ matrix.arch }}
+          TAG_SUPERLIGHT: ${{ matrix.project == 'superlight' && matrix.upstream || '' }}
+          TAG_VELOCITTY: ${{ matrix.project == 'velocitty' && matrix.upstream || '' }}
+          TAG_UNFOLD: ${{ matrix.project == 'unfold' && matrix.upstream || '' }}
         run: ./scripts/fetch.sh
-
-      - name: Resolve build date
-        id: date
-        run: |
-          if [[ "${GITHUB_REF_NAME}" =~ ^v([0-9]{8})$ ]]; then
-            echo "date=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-          else
-            echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Build ${{ matrix.project }} (${{ matrix.format }}, ${{ matrix.arch }})
         env:
           CONTAINER_ENGINE: docker
           CONTAINER_NETWORK: host
-          BUILD_DATE: ${{ steps.date.outputs.date }}
+          BUILD_DATE: ${{ matrix.date }}
         run: ./scripts/build.sh ${{ matrix.project }} ${{ matrix.format }} ${{ matrix.arch }}
 
       - name: Upload artifact
@@ -54,65 +88,81 @@ jobs:
           retention-days: 30
 
   release:
-    name: Release
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    name: Release ${{ matrix.project }} ${{ matrix.version }}
+    if: needs.detect.outputs.has_work == 'true'
+    needs: [detect, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.releases) }}
     steps:
-      - name: Download all artifacts
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download ${{ matrix.project }} artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ matrix.project }}-*
           merge-multiple: true
           path: artifacts
 
       - name: Generate release notes with download links
         env:
-          TAG: ${{ github.ref_name }}
+          PROJECT: ${{ matrix.project }}
+          TAG: ${{ matrix.tag }}
+          VERSION: ${{ matrix.version }}
+          UPSTREAM: ${{ matrix.upstream }}
           REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          if [ -z "$(ls artifacts 2>/dev/null)" ]; then
+            echo "ERROR: no artifacts downloaded for $PROJECT" >&2
+            exit 1
+          fi
           cd artifacts
-          sha256sum $(ls | grep -v '^SHA256SUMS.txt$') > SHA256SUMS.txt
+          rm -f SHA256SUMS.txt
+          sha256sum $(ls | sort) > SHA256SUMS.txt
           {
-            echo "# xapps $TAG"
+            if [ "$PROJECT" = "superlight" ]; then
+              echo "superlight $VERSION — System Monitor for Linux desktops (upstream tag $UPSTREAM)"
+            elif [ "$PROJECT" = "velocitty" ]; then
+              echo "velocitty $VERSION — Terminal emulator for Linux desktops (upstream tag $UPSTREAM)"
+            else
+              echo "unfold $VERSION — Archive manager for Linux desktops (upstream tag $UPSTREAM)"
+            fi
             echo
-            echo "Single-package deb (Debian 13+), rpm (el10) and AppImage builds for superlight, velocitty and unfold, for amd64 and arm64."
-            for p in superlight velocitty unfold; do
-              echo
-              echo "## $p"
-              echo
-              echo "| Format | Architecture | File | Size |"
-              echo "| --- | --- | --- | --- |"
-              for spec in "deb amd64" "deb arm64" "rpm amd64" "rpm arm64" "AppImage amd64" "AppImage arm64"; do
-                set -- $spec
-                fmt="$1"; arch="$2"
-                case "$fmt" in
-                  deb) pat="${p}_*_${arch}.deb" ;;
-                  rpm)
-                    if [ "$arch" = "amd64" ]; then pat="${p}-*.el10.x86_64.rpm"; else pat="${p}-*.el10.aarch64.rpm"; fi
-                    ;;
-                  AppImage) pat="${p}-*-${arch}.AppImage" ;;
-                esac
-                for f in $pat; do
-                  [ -e "$f" ] || continue
-                  size=$(du -h "$f" | cut -f1)
-                  url="https://github.com/$REPO/releases/download/$TAG/$f"
-                  echo "| $fmt | $arch | [$f]($url) | $size |"
-                done
+            echo "| Format | Architecture | File | Size |"
+            echo "| --- | --- | --- | --- |"
+            for spec in "deb amd64" "deb arm64" "rpm amd64" "rpm arm64" "AppImage amd64" "AppImage arm64"; do
+              set -- $spec
+              fmt="$1"; arch="$2"
+              case "$fmt" in
+                deb) pat="${PROJECT}_*_${arch}.deb" ;;
+                rpm)
+                  if [ "$arch" = "amd64" ]; then pat="${PROJECT}-*.el10.x86_64.rpm"; else pat="${PROJECT}-*.el10.aarch64.rpm"; fi
+                  ;;
+                AppImage) pat="${PROJECT}-*-${arch}.AppImage" ;;
+              esac
+              for f in $pat; do
+                [ -e "$f" ] || continue
+                size=$(du -h "$f" | cut -f1)
+                url="https://github.com/$REPO/releases/download/$TAG/$f"
+                echo "| $fmt | $arch | [$f]($url) | $size |"
               done
             done
             echo
-            echo "SHA256 checksums: [SHA256SUMS.txt](https://github.com/$REPO/releases/download/$TAG/SHA256SUMS.txt)"
-            echo
-            echo "Baselines: deb = Debian 13+, rpm = el10, AppImage = built on Debian 13 (glibc 2.41)."
+            echo "Baselines: deb = Debian 13+, rpm = el10 / Fedora (python3), AppImage = Debian 13 (glibc 2.41)."
           } > ../release-notes.md
           cat ../release-notes.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: xapps ${{ github.ref_name }}
+          tag_name: ${{ matrix.tag }}
+          name: ${{ matrix.project }} ${{ matrix.version }}
           body_path: release-notes.md
           files: artifacts/*
           fail_on_unmatched_files: true
