@@ -1,0 +1,66 @@
+name: Build packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.project }}-${{ matrix.format }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [superlight, velocitty, unfold]
+        format: [deb, rpm, appimage]
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch upstream sources
+        env:
+          APPIMAGE_ARCH: ${{ matrix.arch }}
+        run: ./scripts/fetch.sh
+
+      - name: Build ${{ matrix.project }} (${{ matrix.format }}, ${{ matrix.arch }})
+        env:
+          CONTAINER_ENGINE: docker
+          CONTAINER_NETWORK: host
+        run: ./scripts/build.sh ${{ matrix.project }} ${{ matrix.format }} ${{ matrix.arch }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.project }}-${{ matrix.format }}-${{ matrix.arch }}
+          path: out/${{ matrix.project }}*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          fail_on_unmatched_files: true
