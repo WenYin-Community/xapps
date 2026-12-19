@@ -633,6 +633,8 @@ def copy_dpdpkg_files(pkg, appdir: Path):
             continue
         if line.startswith(SKIP_PREFIXES) or line.endswith(".a"):
             continue
+        if any(fnmatch.fnmatch(Path(line).name, pat) for pat in GLIBC_PRUNE):
+            continue
         if "/pkgconfig/" in line or "/share/doc/" in line:
             continue
         src = Path(line)
@@ -655,6 +657,15 @@ GRAPHICS_PRUNE = [
     "libvulkan_*", "libVkLayer*",
 ]
 
+# Host libc/loader files must never be bundled: mixing the build distro's
+# glibc with the host's ld-linux crashes on other distros (e.g. Fedora 45).
+GLIBC_PRUNE = [
+    "libc.so*", "libc-*.so", "ld-linux*.so*", "ld-*.so*", "libm.so*", "libmvec.so*",
+    "libdl.so*", "libpthread.so*", "librt.so*", "libresolv.so*", "libnsl.so*",
+    "libutil.so*", "libanl.so*", "libBrokenLocale.so*", "libthread_db.so*",
+    "libnss_*.so*",
+]
+
 # Directories that must never be bundled (host services / driver stacks).
 PRUNE_DIRS = [
     "usr/sbin", "usr/lib/dbus-1.0",
@@ -663,7 +674,7 @@ PRUNE_DIRS = [
 ]
 
 
-def prune_appdir(appdir: Path, python_bin: str):
+def prune_appdir(appdir: Path, python_bin: str, keep_bins=()):
     for junk in ("bin", "boot", "dev", "etc", "home", "var", "root", "tmp",
                  "mnt", "media", "srv", "opt", "lib", "lib64", "sbin"):
         target = appdir / junk
@@ -672,7 +683,7 @@ def prune_appdir(appdir: Path, python_bin: str):
         elif target.is_symlink() or target.exists():
             target.unlink(missing_ok=True)
     bindir = appdir / "usr/bin"
-    keep = {"python3", python_bin, "7z"}
+    keep = {"python3", python_bin, "7z", *keep_bins}
     if bindir.is_dir():
         for p in list(bindir.iterdir()):
             if p.name not in keep:
@@ -685,7 +696,7 @@ def prune_appdir(appdir: Path, python_bin: str):
         if not libroot.is_dir():
             continue
         for p in list(libroot.rglob("*")):
-            if any(fnmatch.fnmatch(p.name, pat) for pat in GRAPHICS_PRUNE):
+            if any(fnmatch.fnmatch(p.name, pat) for pat in GLIBC_PRUNE + GRAPHICS_PRUNE):
                 if p.is_dir() and not p.is_symlink():
                     shutil.rmtree(p, ignore_errors=True)
                 elif p.exists() or p.is_symlink():
@@ -719,14 +730,29 @@ def fix_pixbuf_cache(appdir: Path):
     if not loader_dirs:
         return None
     loaders = loader_dirs[0]
-    tool = shutil.which("gdk-pixbuf-query-loaders")
-    if not tool:
+    modules = sorted(str(p) for p in loaders.glob("*.so"))
+    if not modules:
         return None
-    out = capture([tool])
+    tool = None
+    for cand in ("gdk-pixbuf-query-loaders", "gdk-pixbuf-query-loaders-64"):
+        tool = shutil.which(cand)
+        if tool:
+            break
+    if not tool:
+        found = list(appdir.glob("usr/lib/*/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders*"))
+        tool = str(found[0]) if found else None
+    if not tool:
+        log("warning: gdk-pixbuf-query-loaders not found; AppImage image loaders may not work")
+        return None
+    out = capture([tool, *modules])
+    prefix = str(appdir) + "/"
     lines = []
     for line in out.splitlines():
-        m = re.match(r'^"(.*/)([^"]+)"\s*$', line)
-        lines.append(f'"{m.group(2)}"' if m else line)
+        if line.startswith('"') and prefix in line:
+            # Runtime mount path differs from the build path; AppRun expands
+            # @APPDIR@ to the actual location before pointing gdk-pixbuf at it.
+            line = line.replace(prefix, "@APPDIR@/")
+        lines.append(line)
     (loaders.parent / "loaders.cache").write_text("\n".join(lines) + "\n")
     return loaders
 
@@ -780,7 +806,13 @@ def assemble_appimage(project, meta, version, stage, work, outdir, repo: Path):
         run(["glib-compile-schemas", str(schemas)])
 
     fix_pixbuf_cache(appdir)
-    prune_appdir(appdir, python_bin)
+    prune_appdir(appdir, python_bin, keep_bins=(project,))
+    launcher = appdir / f"usr/bin/{project}"
+    if not launcher.is_file():
+        raise RuntimeError(f"AppDir launcher missing after prune: {launcher}")
+    leftover_glibc = [str(p) for p in appdir.rglob("*") if p.is_file() and any(fnmatch.fnmatch(p.name, pat) for pat in GLIBC_PRUNE)]
+    if leftover_glibc:
+        raise RuntimeError(f"AppDir contains bundled glibc files: {leftover_glibc[:5]}")
 
     # desktop entry + icon at AppDir root
     desktop_src = appdir / f"usr/share/applications/{meta['desktop_id']}.desktop"
@@ -819,7 +851,12 @@ export XDG_DATA_DIRS="$HERE/usr/share${{XDG_DATA_DIRS:+:$XDG_DATA_DIRS}}"
 PIXDIR="$(echo $LIBDIR/gdk-pixbuf-2.0/*/loaders)"
 if [ -d "$PIXDIR" ]; then
   export GDK_PIXBUF_MODULEDIR="$PIXDIR"
-  export GDK_PIXBUF_MODULE_FILE="$(dirname "$PIXDIR")/loaders.cache"
+  CACHE="$(dirname "$PIXDIR")/loaders.cache"
+  if [ -f "$CACHE" ]; then
+    CACHE_OUT="${{TMPDIR:-/tmp}}/xapps-{project}-${{USER:-user}}-loaders.cache"
+    sed "s|@APPDIR@|$HERE|g" "$CACHE" > "$CACHE_OUT" 2>/dev/null || true
+    [ -s "$CACHE_OUT" ] && export GDK_PIXBUF_MODULE_FILE="$CACHE_OUT" || export GDK_PIXBUF_MODULE_FILE="$CACHE"
+  fi
 fi
 if [ -d "$LIBDIR/gio/modules" ]; then
   export GIO_MODULE_DIR="$LIBDIR/gio/modules"
