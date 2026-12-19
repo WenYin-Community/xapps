@@ -41,14 +41,11 @@ def existing_releases(only_assets=True):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not repo:
         return set()
-    out = run([
-        "gh", "release", "list", "--repo", repo, "--limit", "200",
-        "--json", "tagName,assets",
-    ])
-    rows = json.loads(out)
+    out = run(["gh", "api", f"repos/{repo}/releases", "--paginate"])
+    rows = json.loads(out or "[]")
     if only_assets:
         rows = [r for r in rows if r.get("assets")]
-    return {r["tagName"] for r in rows}
+    return {r.get("tag_name", "") for r in rows}
 
 
 def today():
