@@ -252,6 +252,30 @@ def build_xapp_lib(work: Path, src_dir: Path, stage: Path):
             log(f"bundled xapp: {rel}")
 
 
+def relocate_rpm_python_module(stage: Path, project: str):
+    """Move the installed app package out of the versioned Python site dir.
+
+    On el10 meson installs under /usr/lib/python3.12/site-packages, which makes
+    rpm auto-generate ``Requires: python(abi) = 3.12``.  The package is pure
+    Python and the launcher already puts /usr/share/<project>/python on
+    PYTHONPATH, so relocating there removes the hard Python minor pin and
+    lets the package install on other Python 3 versions (e.g. Fedora).
+    """
+    matches = list(stage.glob(f"usr/lib*/python*/site-packages/{project}"))
+    if not matches:
+        return
+    src = matches[0]
+    dest_py = stage / "usr/share" / project / "python"
+    dest_py.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dest_py / project))
+    parent = src.parent
+    stop = stage / "usr"
+    while parent != stop and parent != stage and parent.is_dir() and not any(parent.iterdir()):
+        parent.rmdir()
+        parent = parent.parent
+    log(f"relocated {project} module to /usr/share/{project}/python/{project}")
+
+
 def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str, fmt: str):
     """Bundle shared deps privately so packages can be co-installed.
 
@@ -848,6 +872,8 @@ def main():
 
     extra = ["--libdir=/usr/lib64"] if args.format == "rpm" else []
     meson_install(app_src, stage, extra)
+    if args.format == "rpm":
+        relocate_rpm_python_module(stage, args.project)
     launcher = stage / f"usr/bin/{args.project}"
     if launcher.is_file():
         launcher.chmod(0o755)
