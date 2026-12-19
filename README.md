@@ -48,9 +48,12 @@ ls out/
 
 细节：
 
+- 版本号统一为 `<上游版本>.<打包日期>`（如 `1.0.11.20261219`）；标签使用 `v<打包日期>`（如 `v20261219`），CI 从标签读取日期；
 - deb 在 `debian:13-slim` 容器中用 `dpkg-deb` 组装为单包；
 - rpm 在 `rockylinux:10`（启用 CRB、EPEL 10）容器中上游依赖从 tag 源码构建、
-  Meson 安装到暂存区，再由 rpmbuild 打包；
+  Meson 安装到暂存区，再由 rpmbuild 打包；构建时把纯 Python 应用模块从
+  `site-packages` 移至 `/usr/share/<项目>/python/`，避免 rpm 自动生成
+  `Requires: python(abi) = 3.xx` 的 Python 小版本固定依赖（因此可在 Fedora 等更高 Python 版本安装）；
 - AppImage 在 `debian:13-slim` 容器中组装 AppDir：apt 下载运行时依赖闭包、
   应用本体与图标覆盖其上，设置 Python/GI/GSettings/pixbuf 环境后由
   `appimagetool` 打包，并在解压后实际导入应用模块做冒烟验证；
@@ -58,9 +61,9 @@ ls out/
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在手动触发或 push 时构建全部 18 个组合
-（3 项目 × 3 格式 × amd64/arm64），产物以 artifact 上传；推送 `v*` tag 时
-自动创建 GitHub Release 并附上全部产物。
+`.github/workflows/build.yml` 在手动触发或推送 `v*` tag 时构建全部 18 个组合
+（3 项目 × 3 格式 × amd64/arm64），产物以 artifact 上传；推送 `vYYYYMMDD` tag 时
+自动创建 GitHub Release 并附上全部产物（按软件分组、带格式与架构列）。
 
 ## 本地验证记录（amd64）
 
@@ -90,4 +93,7 @@ superlight/ velocitty/ unfold/  # 预留的每项目目录
   deb/rpm 请按上表基线使用；
 - unfold 需要外部命令 `7z`：deb 依赖 `7zip`，rpm 依赖 EPEL 的 `7zip`，
   AppImage 内已打包；
-- 安装多个单包时，包内私有的 xapp 依赖互不冲突，可正常共存。
+- 安装多个单包时，包内私有的 xapp 依赖互不冲突，可正常共存；
+- 依赖声明已按源码实际导入补齐：velocitty 增加 `gir1.2-graphene-1.0` / `graphene`，
+  superlight 增加 `flatpak` 推荐项；three 项目的 `gir1.2-pango-1.0`、`Graphene`、
+  `PangoCairo` typelib 可由已声明的 `gir1.2-gtk-*` / `gtk*` 传递依赖带入。

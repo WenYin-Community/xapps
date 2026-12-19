@@ -32,7 +32,7 @@ PROJECTS = {
             "python3-setproctitle",
             "gir1.2-gtk-3.0", "gir1.2-xapp-1.0", "gir1.2-upowerglib-1.0", "upower",
         ],
-        "deb_recommends": ["gir1.2-flatpak-1.0"],
+        "deb_recommends": ["gir1.2-flatpak-1.0", "flatpak"],
         "rpm_requires": [
             "python3", "python3-gobject", "python3-cairo", "python3-setproctitle",
             "python3-psutil", "gtk3", "upower",
@@ -59,7 +59,7 @@ PROJECTS = {
         "deb_recommends": [],
         "rpm_requires": [
             "python3", "python3-gobject", "python3-setproctitle", "python3-psutil",
-            "gtk4", "libadwaita", "vte291-gtk4",
+            "gtk4", "libadwaita", "vte291-gtk4", "graphene",
         ],
         "rpm_recommends": [],
         "apt_packages": [
@@ -151,6 +151,24 @@ def meson_version(src: Path):
     if not m:
         raise RuntimeError(f"cannot determine version from {src}/meson.build")
     return m.group(1)
+
+
+def build_version(project: str, upstream_version: str) -> str:
+    """Package version for all formats: <upstream>.<build date>.
+
+    BUILD_DATE may come from CI (tag vYYYYMMDD or explicit value); when unset
+    the current UTC date is used.
+    """
+    date = os.environ.get("BUILD_DATE", "").strip()
+    if date.lower().startswith("v"):
+        date = date[1:]
+    if not date:
+        date = subprocess.run(
+            ["date", "-u", "+%Y%m%d"], stdout=subprocess.PIPE, text=True, check=True
+        ).stdout.strip()
+    if not (len(date) == 8 and date.isdigit()):
+        raise SystemExit(f"ERROR: BUILD_DATE must be YYYYMMDD (got {date!r})")
+    return f"{upstream_version}.{date}"
 
 
 def meson_install(src: Path, stage: Path, extra_opts):
@@ -867,8 +885,9 @@ def main():
 
     app_src = work / "app-src"
     extract_tar(project_tar(src_dir, args.project), app_src)
-    version = meson_version(app_src)
-    log(f"{args.project} {version} format={args.format}")
+    upstream_version = meson_version(app_src)
+    version = build_version(args.project, upstream_version)
+    log(f"{args.project} upstream={upstream_version} package-version={version} format={args.format}")
 
     extra = ["--libdir=/usr/lib64"] if args.format == "rpm" else []
     meson_install(app_src, stage, extra)

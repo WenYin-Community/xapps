@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DIR="${ROOT}/downloads/src"
 TOOL_DIR="${ROOT}/downloads/tools"
 mkdir -p "${SRC_DIR}" "${TOOL_DIR}"
+: > "${SRC_DIR}/versions.txt.tmp"
 
 latest_tag() {
     local repo="$1"
@@ -33,7 +34,7 @@ fetch_tar() {
     echo "fetch ${repo}@${tag} -> ${local_name}"
     curl -fsSL --retry 3 -o "${dest}.tmp" "${url}"
     mv "${dest}.tmp" "${dest}"
-    echo "${local_name}=${tag}" >> "${SRC_DIR}/versions.txt"
+    echo "${local_name}=${tag}" >> "${SRC_DIR}/versions.txt.tmp"
 }
 
 fetch_tar xapp-project/superlight superlight.tar.gz
@@ -67,6 +68,8 @@ case "${host_arch}" in
     x86_64) host_arch=amd64 ;;
     aarch64) host_arch=arm64 ;;
 esac
+mv "${SRC_DIR}/versions.txt.tmp" "${SRC_DIR}/versions.txt"
+
 fetch_appimagetool "${APPIMAGE_ARCH:-${host_arch}}"
 
 echo "done: ${SRC_DIR}"
