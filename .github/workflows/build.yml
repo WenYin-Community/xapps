@@ -59,8 +59,38 @@ jobs:
           merge-multiple: true
           path: artifacts
 
+      - name: Generate release notes with download links
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd artifacts
+          sha256sum $(ls | grep -v '^SHA256SUMS.txt$') > SHA256SUMS.txt
+          {
+            echo "# xapps $TAG"
+            echo
+            echo "Single-package deb (Debian 13+), rpm (el10) and AppImage builds for superlight, velocitty and unfold, for amd64 and arm64."
+            echo
+            echo "## Downloads"
+            echo
+            echo "| File | Size |"
+            echo "|---|---|"
+            for f in $(ls | grep -v '^SHA256SUMS.txt$' | sort); do
+              size=$(du -h "$f" | cut -f1)
+              url="https://github.com/$REPO/releases/download/$TAG/$f"
+              echo "| [$f]($url) | $size |"
+            done
+            echo
+            echo "SHA256 checksums: [SHA256SUMS.txt](https://github.com/$REPO/releases/download/$TAG/SHA256SUMS.txt)"
+            echo
+            echo "Baselines: deb = Debian 13+, rpm = el10, AppImage = built on Debian 13 (glibc 2.41)."
+          } > ../release-notes.md
+          cat ../release-notes.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: xapps ${{ github.ref_name }}
+          body_path: release-notes.md
           files: artifacts/*
           fail_on_unmatched_files: true
