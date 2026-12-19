@@ -1,0 +1,16 @@
+# Downloaded upstream sources and tools (kept locally under project dir)
+downloads/
+
+# Build outputs
+out/
+build/
+cache/
+*.deb
+*.rpm
+*.AppImage
+*.tar.gz
+*.tar.xz
+*.xz
+
+__pycache__/
+*.pyc
