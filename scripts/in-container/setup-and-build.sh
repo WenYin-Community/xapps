@@ -26,9 +26,13 @@ if command -v apt-get >/dev/null 2>&1; then
         libgtk-3-bin libgtk-4-bin ca-certificates curl file xz-utils \
         libgirepository1.0-dev squashfs-tools \
         python3-gi python3-gi-cairo python3-cairo python3-setproctitle python3-xapp \
+        python3-psutil python3-babel python3-caldav python3-icalendar python3-googleapi \
+        python3-google-auth-httplib2 python3-google-auth-oauthlib python3-httplib2 \
+        python3-pycurl python3-requests python3-rich tzdata \
         gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-xapp-1.0 \
         gir1.2-upowerglib-1.0 gir1.2-flatpak-1.0 gir1.2-graphene-1.0 \
-        gir1.2-pango-1.0 gir1.2-gdkpixbuf-2.0 \
+        gir1.2-pango-1.0 gir1.2-gdkpixbuf-2.0 gir1.2-webkit2-4.1 gir1.2-soup-3.0 \
+        gir1.2-gsound-1.0 gir1.2-secret-1 gir1.2-goa-1.0 \
         upower 7zip adwaita-icon-theme hicolor-icon-theme \
         librsvg2-common dconf-gsettings-backend
 elif command -v dnf >/dev/null 2>&1; then
@@ -42,9 +46,15 @@ elif command -v dnf >/dev/null 2>&1; then
         cairo-devel gdk-pixbuf2-devel libX11-devel dbus-devel \
         gobject-introspection-devel python3-devel python3-rpm-macros \
         python3-gobject python3-gobject-devel python3-cairo python3-cairo-devel \
-        python3-setproctitle python3-psutil \
+        python3-setproctitle python3-psutil python3-babel \
+        python3-icalendar python3-google-api-client python3-google-auth-httplib2 \
+        python3-google-auth-oauthlib python3-httplib2 python3-pycurl \
+        python3-requests python3-rich python3-vobject python3-pytz python3-tzlocal \
+        python3-lxml python3-dateutil python3-six python3-uritemplate \
+        python3-google-auth python3-google-api-core \
         rpm-build rpmdevtools desktop-file-utils gtk-update-icon-cache \
-        gtk3 gtk4 libadwaita vte291-gtk4 upower upower-libs 7zip
+        gtk3 gtk4 libadwaita vte291-gtk4 gsound libsecret webkit2gtk4.1 libsoup3 \
+        gnome-online-accounts tzdata upower upower-libs 7zip
 else
     echo "ERROR: neither apt-get nor dnf found" >&2
     exit 1

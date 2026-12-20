@@ -7,7 +7,7 @@ on:
         description: "Project to build"
         type: choice
         default: all
-        options: [all, superlight, velocitty, unfold]
+        options: [all, superlight, velocitty, unfold, clockenstein, xepub]
       force:
         description: "Rebuild even if the upstream version was already released"
         type: boolean
@@ -17,6 +17,8 @@ on:
       - "superlight-v*"
       - "velocitty-v*"
       - "unfold-v*"
+      - "clockenstein-v*"
+      - "xepub-v*"
   schedule:
     # 20:00 UTC = 04:00 Asia/Shanghai, daily
     - cron: "0 20 * * *"
@@ -69,6 +71,8 @@ jobs:
           TAG_SUPERLIGHT: ${{ matrix.project == 'superlight' && matrix.upstream || '' }}
           TAG_VELOCITTY: ${{ matrix.project == 'velocitty' && matrix.upstream || '' }}
           TAG_UNFOLD: ${{ matrix.project == 'unfold' && matrix.upstream || '' }}
+          TAG_CLOCKENSTEIN: ${{ matrix.project == 'clockenstein' && matrix.upstream || '' }}
+          TAG_XEPUB: ${{ matrix.project == 'xepub' && matrix.upstream || '' }}
         run: ./scripts/fetch.sh
 
       - name: Build ${{ matrix.project }} (${{ matrix.format }}, ${{ matrix.arch }})
@@ -129,6 +133,10 @@ jobs:
               echo "superlight $VERSION — System Monitor for Linux desktops (upstream tag $UPSTREAM)"
             elif [ "$PROJECT" = "velocitty" ]; then
               echo "velocitty $VERSION — Terminal emulator for Linux desktops (upstream tag $UPSTREAM)"
+            elif [ "$PROJECT" = "clockenstein" ]; then
+              echo "clockenstein $VERSION — Calendar and alarm applications for Linux desktops (upstream tag $UPSTREAM)"
+            elif [ "$PROJECT" = "xepub" ]; then
+              echo "xepub $VERSION — EPUB reader for the Linux desktop (upstream tag $UPSTREAM)"
             else
               echo "unfold $VERSION — Archive manager for Linux desktops (upstream tag $UPSTREAM)"
             fi

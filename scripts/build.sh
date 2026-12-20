@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host wrapper: build one package in a container.
-# Usage: scripts/build.sh <superlight|velocitty|unfold> <deb|rpm> [amd64|arm64]
+# Usage: scripts/build.sh <superlight|velocitty|unfold|clockenstein|xepub> <deb|rpm> [amd64|arm64]
 # Env: CONTAINER_ENGINE (podman|docker, auto-detected),
 #      CONTAINER_NETWORK (default host; needed for the local proxy setup)
 set -euo pipefail
@@ -14,7 +14,7 @@ case "${ARCH}" in
 esac
 
 case "${PROJECT}" in
-    superlight|velocitty|unfold) ;;
+    superlight|velocitty|unfold|clockenstein|xepub) ;;
     *) echo "ERROR: unknown project '${PROJECT}'" >&2; exit 1 ;;
 esac
 case "${FORMAT}" in
@@ -50,6 +50,7 @@ for f in "${SRC_DIR}/"${PROJECT}.tar.gz; do [ -f "$f" ] || need_fetch=1; done
 ls "${SRC_DIR}"/xapp.tar.gz "${SRC_DIR}"/xlib.tar.gz >/dev/null 2>&1 || need_fetch=1
 ls "${SRC_DIR}"/python-xapp.tar.gz "${SRC_DIR}"/pxapp3.tar.gz >/dev/null 2>&1 || need_fetch=1
 ls "${SRC_DIR}"/xapp-symbolic-icons.tar.gz "${SRC_DIR}"/xsi.tar.gz >/dev/null 2>&1 || need_fetch=1
+ls "${SRC_DIR}"/caldav.tar.gz "${SRC_DIR}"/recurring-ical-events.tar.gz "${SRC_DIR}"/x-wr-timezone.tar.gz >/dev/null 2>&1 || need_fetch=1
 if [ "${need_fetch}" = "1" ]; then
     "${ROOT}/scripts/fetch.sh"
 fi

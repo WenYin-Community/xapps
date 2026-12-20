@@ -17,9 +17,11 @@ latest_tag() {
 }
 
 fetch_tar() {
-    local repo="$1" local_name="$2" tag="${3:-}"
+    local repo="$1" local_name="$2" tag="${3:-}" pinned="${4:-}"
     local dest url
-    if [ -z "${tag}" ]; then
+    if [ -n "${pinned}" ]; then
+        tag="${pinned}"
+    elif [ -z "${tag}" ]; then
         tag="$(latest_tag "${repo}")"
     fi
     if [ -z "${tag}" ]; then
@@ -42,9 +44,18 @@ fetch_tar() {
 fetch_tar xapp-project/superlight superlight.tar.gz "${TAG_SUPERLIGHT:-}"
 fetch_tar xapp-project/velocitty velocitty.tar.gz "${TAG_VELOCITTY:-}"
 fetch_tar xapp-project/unfold unfold.tar.gz "${TAG_UNFOLD:-}"
+fetch_tar xapp-project/clockenstein clockenstein.tar.gz "${TAG_CLOCKENSTEIN:-}"
+fetch_tar xapp-project/xepub xepub.tar.gz "${TAG_XEPUB:-}"
 fetch_tar linuxmint/xapp xapp.tar.gz
 fetch_tar linuxmint/python-xapp python-xapp.tar.gz
 fetch_tar xapp-project/xapp-symbolic-icons xapp-symbolic-icons.tar.gz
+# Pure-Python deps missing from el10 repositories; pinned to the versions
+# matching Debian 13 / el10's icalendar 6.0 stack.
+fetch_tar python-caldav/caldav caldav.tar.gz "" v1.3.9
+fetch_tar niccokunzmann/python-recurring-ical-events recurring-ical-events.tar.gz "" v3.3.3
+fetch_tar pycalendar/x-wr-timezone x-wr-timezone.tar.gz "" v1.0.1
+
+mv "${SRC_DIR}/versions.txt.tmp" "${SRC_DIR}/versions.txt"
 
 echo "done: ${SRC_DIR}"
 ls -lh "${SRC_DIR}"

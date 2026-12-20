@@ -69,6 +69,54 @@ PROJECTS = {
         ],
         "rpm_recommends": [],
     },
+    "clockenstein": {
+        "section": "utils",
+        "summary": "Calendar and alarm applications for Linux desktops",
+        "long": "Clockenstein provides a calendar with local, Google and CalDAV support, an alarm clock, a background sync/reminder daemon and a notification agent.",
+        "desktop_id": "org.x.clockenstein.Calendar",
+        "deb_depends": [
+            "python3", "python3-gi", "python3-gi-cairo", "python3-cairo",
+            "python3-setproctitle", "python3-psutil", "python3-babel", "python3-caldav",
+            "python3-icalendar", "python3-googleapi", "python3-google-auth-httplib2",
+            "python3-google-auth-oauthlib", "python3-httplib2", "python3-pycurl",
+            "python3-requests", "python3-rich", "tzdata",
+            "gir1.2-gtk-3.0", "gir1.2-xapp-1.0", "gir1.2-gsound-1.0",
+            "gir1.2-secret-1",
+        ],
+        "deb_recommends": ["gir1.2-goa-1.0", "gnome-online-accounts-gtk", "gnome-keyring"],
+        "rpm_requires": [
+            "python3", "python3-gobject", "python3-cairo", "python3-setproctitle",
+            "python3-psutil", "python3-babel", "python3-icalendar",
+            "python3-google-api-client", "python3-google-auth-httplib2",
+            "python3-google-auth-oauthlib", "python3-httplib2", "python3-pycurl",
+            "python3-requests", "python3-rich", "python3-vobject", "python3-pytz",
+            "python3-tzlocal", "python3-lxml", "tzdata",
+            "gtk3", "gsound", "libsecret",
+        ],
+        "rpm_recommends": ["gnome-online-accounts"],
+        "smoke_modules": ["clockenstein.alarms", "clockenstein.calendars", "caldav", "backends.caldav", "store"],
+        "flat_layout": True,
+        "full_xapp": True,
+    },
+    "xepub": {
+        "section": "utils",
+        "summary": "EPUB reader for the Linux desktop",
+        "long": "Xepub is a secure, comfortable, paginated EPUB reader.",
+        "desktop_id": "org.x.Xepub",
+        "deb_depends": [
+            "python3", "python3-gi", "python3-setproctitle",
+            "gir1.2-gtk-3.0", "gir1.2-xapp-1.0", "gir1.2-webkit2-4.1",
+            "gir1.2-soup-3.0",
+        ],
+        "deb_recommends": [],
+        "rpm_requires": [
+            "python3", "python3-gobject", "python3-setproctitle", "python3-psutil",
+            "gtk3", "webkit2gtk4.1", "libsoup3",
+        ],
+        "rpm_recommends": [],
+        "smoke_modules": ["epub", "paginator", "state", "window"],
+        "flat_layout": True,
+    },
 }
 
 # tarball file names accepted in downloads/src (canonical first, legacy after)
@@ -76,6 +124,19 @@ TAR_CANDIDATES = {
     "xapp": ["xapp.tar.gz", "xlib.tar.gz"],
     "python-xapp": ["python-xapp.tar.gz", "pxapp3.tar.gz"],
     "xapp-symbolic-icons": ["xapp-symbolic-icons.tar.gz", "xsi.tar.gz"],
+    "caldav": ["caldav.tar.gz"],
+    "recurring-ical-events": ["recurring-ical-events.tar.gz"],
+    "x-wr-timezone": ["x-wr-timezone.tar.gz"],
+}
+
+# Extra pure-Python modules missing from el10 repositories, bundled privately
+# for the projects that need them (source tarballs fetched by fetch.sh).
+PRIVATE_PY_MODULES = {
+    "clockenstein": {
+        "caldav": ("caldav.tar.gz", "caldav", "caldav"),
+        "recurring_ical_events": ("recurring-ical-events.tar.gz", "recurring_ical_events.py", "recurring_ical_events.py"),
+        "x_wr_timezone": ("x-wr-timezone.tar.gz", "x_wr_timezone.py", "x_wr_timezone.py"),
+    },
 }
 
 
@@ -203,13 +264,14 @@ def relocate_rpm_python_module(stage: Path, project: str):
     log(f"relocated {project} module to /usr/share/{project}/python/{project}")
 
 
-def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str, fmt: str):
+def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str, fmt: str, meta=None):
     """Bundle shared deps privately so packages can be co-installed.
 
     python-xapp, xsi icons (and, on el10, libxapp) live under
     usr/share/<project>/ (usr/lib64/<project>/ for el10 libxapp). The
     launcher becomes a shell wrapper prepending the private locations.
     """
+    meta = meta or PROJECTS[project]
     payload = stage / "usr/share" / project
     payload.mkdir(parents=True, exist_ok=True)
 
@@ -221,12 +283,34 @@ def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str
     xapp_src = pxdest / "xapp"
     xapp_dst = payload / "python" / "xapp"
     xapp_dst.mkdir(parents=True, exist_ok=True)
-    if fmt == "deb":
+    need_full_xapp = fmt == "rpm" or meta.get("full_xapp")
+    if need_full_xapp:
+        copy_preserving(xapp_src, xapp_dst)
+    else:
         copy_preserving(xapp_src / "__init__.py", xapp_dst / "__init__.py")
         for sub in ("util", "threading"):
             copy_preserving(xapp_src / sub, xapp_dst / sub)
-    else:
-        copy_preserving(xapp_src, xapp_dst)
+
+    # Extra pure-Python modules not packaged by el10 (caldav stack, ...).
+    # Debian 13 ships all of them as system packages, so only bundle for rpm.
+    for mod_name, (tar_name, member, dest_rel) in PRIVATE_PY_MODULES.get(project, {}).items():
+        if fmt != "rpm":
+            continue
+        tar_path = find_tar(src_dir, [tar_name])
+        mdest = work / f"pymod-{mod_name}"
+        if mdest.exists():
+            shutil.rmtree(mdest)
+        extract_tar(tar_path, mdest)
+        src = mdest / member
+        dst = payload / "python" / dest_rel
+        if not src.exists():
+            # tolerate archive top-level dir naming differences
+            hits = list(mdest.rglob(Path(member).name))
+            if not hits:
+                raise FileNotFoundError(f"{member} not found in {tar_name}")
+            src = hits[0]
+        copy_preserving(src, dst)
+        log(f"bundled python module {mod_name} from {tar_name}")
 
     xtar = find_tar(src_dir, TAR_CANDIDATES["xapp-symbolic-icons"])
     xdest = work / "xsi-src"
@@ -247,7 +331,7 @@ def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str
         subprocess.run([icon_cache_tool, "-q", "-t", str(payload / "icons/hicolor")], check=False)
 
     bundled_lib = False
-    if fmt == "rpm" and project in ("superlight", "unfold"):
+    if fmt == "rpm" and project in ("superlight", "unfold", "clockenstein", "xepub"):
         ltar = find_tar(src_dir, TAR_CANDIDATES["xapp"])
         lsrc = work / "xapp-src"
         if lsrc.exists():
@@ -274,38 +358,68 @@ def install_private_payload(work: Path, src_dir: Path, stage: Path, project: str
             subprocess.run([comp, str(schema_dst)], check=False)
         bundled_lib = True
 
-    orig = stage / f"usr/bin/{project}"
-    real_dst = payload / "bin" / project
-    real_dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(orig, real_dst)
-    real_dst.chmod(0o755)
-    wrapper_lines = [
-        "#!/bin/sh",
-        f'export PYTHONPATH="/usr/share/{project}/python${{PYTHONPATH:+:$PYTHONPATH}}"',
-        f'export XDG_DATA_DIRS="/usr/share/{project}:${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}"',
-    ]
-    if bundled_lib:
-        wrapper_lines.append(
-            f'export GI_TYPELIB_PATH="/usr/lib64/{project}/girepository-1.0${{GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}}"')
-        wrapper_lines.append(
-            f'export LD_LIBRARY_PATH="/usr/lib64/{project}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"')
-    wrapper_lines.append(f'exec /usr/bin/python3 /usr/share/{project}/bin/{project} "$@"')
-    orig.write_text("\n".join(wrapper_lines) + "\n")
-    orig.chmod(0o755)
+    # Wrap every installed /usr/bin launcher (single-app projects have one,
+    # clockenstein has calendar/clocks/daemon/agent/cli).
+    launchers = sorted(p for p in (stage / "usr/bin").iterdir() if p.is_file() and not p.is_symlink()) if (stage / "usr/bin").is_dir() else []
+    if not launchers:
+        # xepub installs a shell launcher that calls usr/share/xepub/main.py
+        launchers = []
+    for orig in launchers:
+        name = orig.name
+        real_dst = payload / "bin" / name
+        real_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(orig, real_dst)
+        real_dst.chmod(0o755)
+        wrapper_lines = [
+            "#!/bin/sh",
+            f'export PYTHONPATH="/usr/share/{project}/python${{PYTHONPATH:+:$PYTHONPATH}}"',
+            f'export XDG_DATA_DIRS="/usr/share/{project}:${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}"',
+        ]
+        if bundled_lib:
+            wrapper_lines.append(
+                f'export GI_TYPELIB_PATH="/usr/lib64/{project}/girepository-1.0${{GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}}"')
+            wrapper_lines.append(
+                f'export LD_LIBRARY_PATH="/usr/lib64/{project}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"')
+        # Original launchers are `#!/usr/bin/python3` scripts; the xepub one is
+        # `/bin/sh` exec'ing python3 with an absolute @xepub_dir@ path. Run them
+        # via the interpreter with the wrapper environment, preserving arguments.
+        first = orig.read_bytes().split(b"\n", 1)[0]
+        if b"python" in first:
+            wrapper_lines.append(f'exec /usr/bin/python3 /usr/share/{project}/bin/{name} "$@"')
+        else:
+            wrapper_lines.append(f'exec /bin/sh /usr/share/{project}/bin/{name} "$@"')
+        orig.write_text("\n".join(wrapper_lines) + "\n")
+        orig.chmod(0o755)
+        log(f"wrapped launcher /usr/bin/{name}")
     log(f"private payload installed for {project} ({fmt})")
 
 
 def smoke_import(project: str, stage: Path, fmt: str):
-    site = find_app_site(stage, project)
+    meta = PROJECTS[project]
     payload_py = stage / "usr/share" / project / "python"
     env = dict(os.environ)
-    env["PYTHONPATH"] = f"{payload_py}:{site}"
     env.pop("DISPLAY", None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if meta.get("flat_layout"):
+        # clockenstein/xepub install modules under /usr/share/<project>/ (not
+        # a Python package); check the configured modules import cleanly.
+        app_dir = stage / "usr/share" / project
+        parts = [str(payload_py), str(app_dir), str(app_dir / "calendar"),
+                 str(app_dir / "daemon"), str(app_dir / "agent")]
+        try:
+            parts.insert(1, str(find_app_site(stage, project)))
+        except FileNotFoundError:
+            pass
+        env["PYTHONPATH"] = ":".join(parts)
+        modules = meta.get("smoke_modules") or [project]
+    else:
+        site = find_app_site(stage, project)
+        env["PYTHONPATH"] = f"{payload_py}:{site}"
+        modules = [f"{project}.application"]
     if fmt == "rpm":
         env["GI_TYPELIB_PATH"] = str(stage / f"usr/lib64/{project}/girepository-1.0")
         env["LD_LIBRARY_PATH"] = str(stage / f"usr/lib64/{project}")
-    code = f"import {project}.application; print('import-ok {project}')"
+    code = "import " + ", ".join(modules) + f"; print('import-ok {project}')"
     out = capture([sys.executable, "-c", code], env=env)
     log(out.strip())
 
@@ -524,7 +638,7 @@ def main():
     version = build_version(args.project, upstream_version)
     log(f"{args.project} upstream={upstream_version} package-version={version} format={args.format}")
 
-    extra = ["--libdir=/usr/lib64"] if args.format == "rpm" else []
+    extra = ["--sysconfdir=/etc"] + (["--libdir=/usr/lib64"] if args.format == "rpm" else [])
     meson_install(app_src, stage, extra)
     if args.format == "rpm":
         relocate_rpm_python_module(stage, args.project)
@@ -532,7 +646,7 @@ def main():
     if launcher.is_file():
         launcher.chmod(0o755)
 
-    install_private_payload(work, src_dir, stage, args.project, args.format)
+    install_private_payload(work, src_dir, stage, args.project, args.format, meta)
     smoke_import(args.project, stage, args.format)
     clean_pycache(stage)
 

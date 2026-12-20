@@ -16,9 +16,11 @@ PROJECTS = {
     "superlight": "xapp-project/superlight",
     "velocitty": "xapp-project/velocitty",
     "unfold": "xapp-project/unfold",
+    "clockenstein": "xapp-project/clockenstein",
+    "xepub": "xapp-project/xepub",
 }
 SEMVER = re.compile(r"^[0-9]+(\.[0-9]+)+$")
-TAG_RE = re.compile(r"^(superlight|velocitty|unfold)-v(.+)$")
+TAG_RE = re.compile(r"^(" + "|".join(PROJECTS) + r")-v(.+)$")
 DATE_RE = re.compile(r"^(.+)\.(\d{8})$")
 CST = timezone(timedelta(hours=8))
 
